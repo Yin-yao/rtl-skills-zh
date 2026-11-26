@@ -1,7 +1,7 @@
 //==============================================================================
-// clock.vh : parameterized clock + synchronous reset generators
+// clock.vh : parameterized clock + async-assert / sync-deassert reset generators
 // Included by every tb_*.sv. The parent testcase declares the clk/rst regs and
-// the period parameters (T_<NAME>) and reset level (RS_LV) before `include.
+// the period parameters (T_<NAME>) before `include.
 //==============================================================================
 
     // ----- clocks ------------------------------------------------------------
@@ -10,12 +10,13 @@
     always
         #(T_{{CLK_UPPER}}/2) {{CLK}} = ~{{CLK}};
 
-    // ----- synchronous resets ------------------------------------------------
-    // One reset per clock domain, named rst_n_<clk>. Active level is RS_LV
-    // (default 0 = active-low: assert to RS_LV, deassert to ~RS_LV).
-    // De-assert after 10 clock periods.
+    // ----- async-assert / sync-deassert active-low resets --------------------
+    // One reset per clock domain, named rst_n_<clk>. Asserts asynchronously to
+    // 1'b0 at time 0 and de-asserts synchronously on posedge {{CLK}} after 10
+    // clock periods.
     initial begin
-        {{RST}} = RS_LV;
-        #(10*T_{{CLK_UPPER}});
-        {{RST}} = ~RS_LV;
+        {{RST}} = 1'b0;
+        repeat (10) @(posedge {{CLK}});
+        #(0.1);
+        {{RST}} = 1'b1;
     end

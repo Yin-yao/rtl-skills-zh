@@ -22,7 +22,7 @@ ip_req.md
   ├─[vdesign]──► rtl/<module>.v 代码骨架 + ddoc/<module>_proposal.md + doc/<module>.md
   ├─[vfill]────► rtl/<module>.v 完整实现 + tb/<module>/（Lint + 仿真）
   ├─[vflow]────► flow_status.md            （实时阶段完成状态快照与流程编排）
-  ├─[vsynth]───► synth/<module>/           （Vivado：资源利用率、Fmax、功耗）
+  ├─[vsynth]───► synth/<module>/           （FPGA: Vivado / IC: Synopsys DC：资源或面积、Fmax、功耗）
   ├─[vtestgen]─► tb/<ip>/                  （CPU 总线测试平台工程 + 自检测试用例）
   ├─[vtestrun]─► issue/<ip>/               （回归测试结果 + 逐项失败报告）
   ├─[vdebug]───► issue/<ip>/debug_*.md     （根因诊断，不提出修改方案）
@@ -38,7 +38,7 @@ ip_req.md
 | `vfill` | 根据已批准的设计方案实现 Verilog 代码，随后执行 Lint 检查与仿真 |
 | `vexplain` | 根据任意 RTL 模块的 Verilog 源码生成模块文档 |
 | `vdoc` | 将各个子模块的文档汇总为一份完整的 IP 级文档 |
-| `vsynth` | 使用 Vivado 综合单个模块或整个 IP；报告资源利用率、Fmax 与功耗 |
+| `vsynth` | 支持 FPGA（Vivado）和 IC（Synopsys DC）综合单个模块或整个 IP；报告资源利用率/面积、Fmax 与功耗 |
 | `vtestgen` | 搭建基于 Makefile 驱动、由 CPU 总线控制的测试平台工程，并生成自检测试用例 |
 | `vtestrun` | 运行 `tc_list.md` 中的所有测试用例，收集结果，并为每项失败用例撰写问题报告 |
 | `vdebug` | 沿 RTL 层级追踪失败信号，归类根因，输出调试报告 |
@@ -63,16 +63,17 @@ Agent 将一个或多个 skills 打包成一个角色，并绑定固定的模型
 
 - **RTL 中的 `//@` 标记**是提供给 `vfill` 的设计指导注释；其语法与生命周期定义在 `skills/shared/CodingStyle.md` 中。
 - **可综合 RTL**（`rtl/`、`lib/`）必须符合 Verilog-2005（IEEE 1364-2005）标准。`tb/` 目录下的测试平台可使用 SystemVerilog（`.sv`）。
-- **复位（Reset）** 始终为同步复位，默认低电平有效；如需可配置，请使用 `RS_LV` 参数。
+- **复位（Reset）** 采用**异步复位、同步释放**，默认低电平有效（`rst_n`），多时钟域须为各时钟域独立配备复位同步器。
 - **模块文档**遵循 `skills/shared/ModuleDocContract.md` 规范，确保无需阅读 RTL 源码即可使用。
 - **测试用例判定**必须以 `[FINISH] PASS` / `[FINISH] FAIL` 结尾；通过与否仅依据该标记判定。
-- 每个 skill 都在 Prerequisites 表中列出了所需的外部工具（Verilator、`xvlog`/`xelab`/`xsim`、Vivado）。如果缺少工具，skill 会停止并如实报告，而不会伪造结果。
+- 每个 skill 都在 Prerequisites 表中列出了所需的外部工具（SpyGlass `sg_shell`、VCS `vlogan`/`vcs`、Vivado、Design Compiler `dc_shell`）。如果缺少工具，skill 会停止并如实报告，而不会伪造结果。
 
 ## 前置依赖
 
-- Claude Code
-- 仿真器：**Verilator** 和/或 Xilinx **xvlog/xelab/xsim**
-- **Vivado**（供 `vsynth` 使用）
+- Claude Code（运行于 Linux 服务器环境，支持 Bash 与 GNU Make）
+- 静态检查：**Synopsys SpyGlass**（`sg_shell`，供 `vfill` 使用）
+- 仿真器：**Synopsys VCS**（`vlogan`/`vcs`，供 `vfill`、`vtestgen`、`vtestrun`、`vdebug` 使用）
+- **Vivado**（FPGA 综合）或 **Synopsys Design Compiler**（IC 综合，供 `vsynth` 使用）
 
 Skills 支持优雅降级：如果某个必需工具未安装，受影响的阶段会被标记为阻塞（blocked），其余流程仍可继续。
 
@@ -104,7 +105,7 @@ Skills 支持优雅降级：如果某个必需工具未安装，受影响的阶�
    将失败信号一路追踪到根因并撰写调试报告（仅做诊断，不自动修改代码）。随后回到 `vfill` 应用修复，再重新运行 `vtestrun`。
 
 7. **综合** — `/vsynth <module>`
-   调用 Vivado 并在 `synth/<module>/` 下报告资源利用率、Fmax 和功耗。
+   选择 FPGA（Vivado）或 IC（Synopsys DC）分支并指定器件/工艺库与时钟周期，在 `synth/<module>/` 下报告资源利用率或面积、Fmax 和功耗。
 
 8. **生成文档** — `/vdoc`
    将所有子模块文档聚合为单一的 `doc/<ip>.md`。

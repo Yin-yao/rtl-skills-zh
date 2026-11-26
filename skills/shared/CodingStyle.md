@@ -19,18 +19,17 @@
 ```verilog
 module pkt_cal #(
     parameter ID_NO = 16,   //! 通道 ID 数量，ID_NO < G1*G2
-    parameter ID_W  = 4,    //! ID 总线位宽
-    parameter RS_LV = 0     //! 复位有效电平（0 = 低电平有效）
+    parameter ID_W  = 4     //! ID 总线位宽
 ) (
     input clk,      //! 时钟
-    input rst_n,    //! 复位
+    input rst_n,    //! 异步复位，低电平有效（同步释放）
     ...
 );
 ```
 
 - 参数名采用 `UPPER_SNAKE_CASE`（全大写下划线分隔），按列对齐，右侧使用 `//!` 文档注释并对齐。
-- `clk` 和 `rst_n` 始终作为前两个端口。
-- `RS_LV`（复位有效电平）在时序模块中始终是**最后一个**参数。**默认 `RS_LV = 0`（低电平有效）** 是项目标准。无论 `RS_LV` 取何值，复位端口名称始终固定为 `rst_n`——该名称是固定约定，并不代表固定极性；实际复位极性完全由 `RS_LV` 决定（当 `rst_n == RS_LV` 时复位有效，见 §5）。
+- `clk` 和 `rst_n` 始终作为前两个端口（多时钟域模块按时钟域对应命名，如 `clk_a`/`rst_n_a`）。
+- 复位端口统一低电平有效（`rst_n`），采用**异步复位、同步释放**规范（见 §5、§12）。
 
 ## 2. 参数与局部参数（`parameter` 与 `localparam`）
 
@@ -84,9 +83,9 @@ localparam LPF_W  = MBIT          // 主相位
     // stage 2 读取 stage 1 的寄存器，stage 2 的寄存器驱动 stage 3
     wire  pus_s2_active = pus_s1_active_ff;
     reg   pus_s2_active_ff;
-    always @(posedge clk)
-        if (rst_n == RS_LV) pus_s2_active_ff <= 'd0;
-        else                pus_s2_active_ff <= pus_s2_active;
+    always @(posedge clk or negedge rst_n)
+        if (!rst_n) pus_s2_active_ff <= 'd0;
+        else        pus_s2_active_ff <= pus_s2_active;
 ```
 
 - 为每一级流水添加 `//=== stage N: <本级功能>` 注释横幅（见 §4）。
@@ -148,11 +147,11 @@ localparam LPF_W  = MBIT          // 主相位
 
 ## 5. 时序逻辑块风格
 
-- 单一时钟 `posedge clk`。使用与 `RS_LV` 比较的**同步复位**（严禁硬编码复位极性）：
+- 支持多时钟域设计：各时钟域内的寄存器使用对应时钟 `posedge <clk>`（跨时钟域传输严格遵循 §15）。采用低电平有效 `rst_n` 的**异步复位、同步释放**标准写法：
 
 ```verilog
-    always @(posedge clk) begin
-        if (rst_n == RS_LV) begin
+    always @(posedge clk or negedge rst_n) begin
+        if (!rst_n) begin
             cal_req_ff      <= 'd0;
             cal_req_id_ff   <= 'd0;
         end else begin
@@ -241,8 +240,7 @@ localparam LPF_W  = MBIT          // 主相位
 
 ```verilog
     pkt_cal_timer #(
-        .TS_W  (TS_W),
-        .RS_LV (RS_LV)
+        .TS_W (TS_W)
     ) itimer (
         .clk     (clk),
         .rst_n   (rst_n),
@@ -269,19 +267,37 @@ localparam LPF_W  = MBIT          // 主相位
 
 ## 11. Lint 纪律
 
-- 仅在触发告警的具体代码行周围狭义添加 Verilator lint 豁免注释，且必须成对出现：
+- 代码必须通过 **Synopsys SpyGlass** 静态检查流程（常用 goal 如 `lint/lint_rtl`、`cdc/cdc_verify_struct`）。
+- 对确属有意为之的告警，统一在项目级 SpyGlass waiver 文件（`.awl`）中显式豁免并写明 `-comment` 理由，严禁静默忽略：
 
-```verilog
-    /* verilator lint_off WIDTHEXPAND */
-    wire [NID-1:0]  req_pending_ze = req_pending_ff;   // 零扩展
-    /* verilator lint_on WIDTHEXPAND */
+```tcl
+waive -rule W164a -file "rtl/foo.v" -msg "*LHS*width*" -comment "有意截断/零扩展"
 ```
 
-- 代码必须通过 Verilator lint 流程。常见的局部豁免项包括：`WIDTHEXPAND`、`WIDTH`、`UNUSEDSIGNAL`。
+- 常见关注规则包括：位宽不匹配（`W116`、`W164a`/`W164b`）、未使用信号（`W528`）、锁存器推断（`InferLatch`）及多驱动等。
 
 ## 12. 复位与初始化
 
-- 通过 `RS_LV` 参数化复位极性，使同一套 RTL 既可支持高电平有效复位也可支持低电平有效复位；沿模块层次向下传递同一个 `RS_LV`。项目默认值为 `RS_LV = 0`（低电平有效）。测试平台必须按照 DUT 自身的 `RS_LV` 默认值驱动复位——从 DUT 推导仿真复位电平，绝不硬编码——否则可能导致 DUT 始终处于非复位或常复位状态。
+- **异步复位、同步释放（Asynchronous Assert, Synchronous Deassert）**：所有时序逻辑统一采用低电平有效异步复位 `rst_n`（`always @(posedge clk or negedge rst_n)`，`if (!rst_n)`）。
+- 外部异步复位信号 `rst_ext_n` 进入芯片/IP 顶层或每个独立时钟域时，**必须经两级触发器复位同步器同步释放后再扇出**至本时钟域内的所有触发器，防止复位撤离阶段产生亚稳态与 Recovery/Removal 时序违例：
+
+```verilog
+    // 时钟域复位同步器（异步复位、同步释放）
+    reg rst_sync1_ff;
+    reg rst_sync2_ff;
+    always @(posedge clk or negedge rst_ext_n) begin
+        if (!rst_ext_n) begin
+            rst_sync1_ff <= 1'b0;
+            rst_sync2_ff <= 1'b0;
+        end else begin
+            rst_sync1_ff <= 1'b1;
+            rst_sync2_ff <= rst_sync1_ff;
+        end
+    end
+    wire rst_n = rst_sync2_ff;
+```
+
+- 多时钟域设计中，每个时钟域必须配备各自独立的复位同步器（如 `rst_n_clk_a`、`rst_n_clk_b`），并通过 Synopsys SpyGlass CDC/RDC 检查。
 - 绝不能从 0 开始计数的计数器应复位为 `'d1`（例如时钟周期计数器）。
 - 对于分布式 RAM / 块 RAM（BRAM）的启动预清零，使用**初始化引擎（init-engine）**模式：在启动阶段遍历地址计数器（`ip_init` / `ip_cnt`），在 `ip_init` 有效期间由 RAM 写多路选择器选择 `ip_cnt`/`'d0`。
 
@@ -359,10 +375,10 @@ localparam LPF_W  = MBIT          // 主相位
 ## 20. 禁止事项
 
 - **禁止以大段注释的形式保留废弃代码或备选代码。** 请直接删除（git 会保存历史记录），或者——如果确实是编译期可选项——使用 `parameter`/`` `ifdef `` 进行条件控制。
-- **禁止**使用按位置端口连接、硬编码复位极性、魔术数字，或在同一个块中混用阻塞/非阻塞赋值（参见前文）。
+- **禁止**使用按位置端口连接、硬编码非低电平有效复位或未同步释放的外部异步复位、魔术数字，或在同一个块中混用阻塞/非阻塞赋值（参见前文）。
+- **SpyGlass 检查**：可综合 RTL 必须通过 Synopsys SpyGlass 静态检查（含 Lint 与 CDC），豁免项统一写入 `.awl` 文件（参见 §11、§21）。
 
 ## 21. 规范执行与自动化
 
-- **代码格式化**（对齐、横幅、端口顺序、缩进）→ 使用带有入库配置文件的 `verible-verilog-format`，而非手工调整。
-- **Lint 规则**（触发器 `_ff` 后缀、`RS_LV` 末位参数、仅命名端口连接、`default_nettype`、无锁存器、`default :` 分支）→ 使用 `verible-verilog-lint` + Verilator lint 流程。
-- 在 CI / pre-commit 钩子中同时运行两者，以便在提交代码时自动检查新文件。
+- **RTL 静态检查（Lint / CDC）**：使用 **Synopsys（新思科技）SpyGlass** 对可综合 RTL 执行静态检查，覆盖编码规范、位宽匹配、无意外锁存器、`default :` 分支完备性、复位一致性及跨时钟域（CDC）等规则（具体 goal 如 `lint/lint_rtl`、`cdc/cdc_verify_struct` 按项目配置执行）。
+- 所有新增或修改的可综合 RTL 文件在提交前须通过 SpyGlass 检查；对确属有意为之的告警，须通过项目统一的 SpyGlass waiver 文件（`.awl`）显式豁免并说明理由，严禁静默忽略。

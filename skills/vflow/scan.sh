@@ -5,11 +5,9 @@
 # `| Failed | N |` row of run_summary.md. See SKILL.md Step 1 for the
 # status-mapping table that interprets this output.
 #
-# ASSUMES ONE IP PER REPO. Phase 2 globs every ddoc/*_req.md and Phase 3 greps
-# //@ across all of rtl/ — i.e. all submodules in the repo, treated as this IP's.
-# That holds only while the repo contains a single IP. If a second IP is ever
-# added, scope these two checks to <ip>_top's instantiation hierarchy (the other
-# phases are already keyed on <ip>).
+# SUPPORTS MULTI-IP EVOLUTION. New IPs can be added mid-project. Phase 2 and
+# Phase 3 scope submodules to the target <ip> via ddoc/<ip>_arch.md and/or
+# rtl/<ip>_top.v so multiple IPs in the same repository do not cross-contaminate.
 set -u
 
 ip=${1:?usage: scan.sh <ip> (run from project root)}
@@ -22,7 +20,19 @@ have(){ [ -e "$1" ]; }
 # `have`/grep checks below already yield PENDING when rtl/ is missing.
 [ -d ddoc ] || { echo "ERR: not at a project root (need ./ddoc)"; exit 2; }
 
-reqs=$(ls ddoc/*_req.md 2>/dev/null | sed 's#.*/##; s/_req\.md$//')
+# Collect submodules belonging to <ip> only (scoped by arch doc and/or top RTL)
+reqs=""
+if have "ddoc/${ip}_arch.md" || have "rtl/${ip}_top.v"; then
+  for f in ddoc/*_req.md; do
+    [ -e "$f" ] || continue
+    m=$(basename "$f" _req.md)
+    [ "$m" = "$ip" ] && continue
+    if (have "ddoc/${ip}_arch.md" && grep -qw "$m" "ddoc/${ip}_arch.md" 2>/dev/null) || \
+       (have "rtl/${ip}_top.v" && grep -qw "$m" "rtl/${ip}_top.v" 2>/dev/null); then
+      reqs="$reqs $m"
+    fi
+  done
+fi
 
 # Phase 1 — Architecture
 if have "ddoc/${ip}_arch.md" && [ -n "$reqs" ] && have "rtl/${ip}_top.v"; then
@@ -31,13 +41,18 @@ else
   echo "P1 PENDING"
 fi
 
-# Phase 2 — Design  (every <module>_req.md has rtl/<module>.v)
+# Phase 2 — Design  (every <module>_req.md for <ip> has rtl/<module>.v)
 d=0; n=0
 for m in $reqs; do n=$((n+1)); have "rtl/$m.v" && d=$((d+1)); done
 echo "P2 $d/$n"
 
-# Phase 3 — Implementation  (no rtl/*.v except _top.v has //@)
-left=$(grep -rl '//@' rtl/ 2>/dev/null | grep -vc "_top\.v$")
+# Phase 3 — Implementation  (no rtl/<module>.v for <ip> except _top.v has //@)
+left=0
+for m in $reqs; do
+  if have "rtl/$m.v" && grep -q '//@' "rtl/$m.v" 2>/dev/null; then
+    left=$((left+1))
+  fi
+done
 echo "P3 left=$left"
 
 # Phase 4 — Synthesis  (full-IP target is the top module <ip>_top, so the

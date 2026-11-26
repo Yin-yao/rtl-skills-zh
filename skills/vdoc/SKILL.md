@@ -20,7 +20,7 @@ description: 将所有单模块文档汇总整合为一份完整的 IP 级文档
 | 模块文档 | `./doc/<module>.md` | 各模块的接口与功能描述 | **始终读取** — 主要信息源 |
 | 顶层骨架 | `./rtl/<ip_name>_top.v` | 顶层端口与模块间连线 | **始终读取** |
 | 库模块文档 | `./lib/**/<module>.md` | 复用库模块的文档 | **始终读取**（针对被复用的模块） |
-| 综合报告 | `./synth/<ip_name>/synth_report.md` | 资源利用率、Fmax、功耗 | 存在时读取（仅 grep 摘要表，用于第 7 节） |
+| 综合报告 | `./synth/<ip_name>_top/synth_report.md` | 资源利用率、Fmax、功耗 | 存在时读取（仅 grep 摘要表，用于第 7 节） |
 | 设计方案 | `./ddoc/<module>_proposal.md` | 架构、算法、时序图 | **仅作回退** — 当模块文档缺少第 2 节架构描述所需的算法/时序细节时 |
 | 需求文件 | `./ddoc/<module>_req.md` | 原始单模块需求 | **极少读取** — 仅用于解决模块文档中出现的矛盾 |
 
@@ -79,18 +79,18 @@ description: 将所有单模块文档汇总整合为一份完整的 IP 级文档
 - 参数说明及推荐取值
 - 确保正常工作的各类约束与要求（时钟频率、复位序列、接口协议）
 
-#### 7. 综合结果（Synthesis Results） _（仅当 `./synth/<ip_name>/synth_report.md` 存在时包含）_
+#### 7. 综合结果（Synthesis Results） _（仅当 `./synth/<ip_name>_top/synth_report.md` 存在时包含）_
 
-所有数值均直接取自 `synth/<ip_name>/synth_report.md`。严禁篡改或重新解读数据。
+所有数值均直接取自 `synth/<ip_name>_top/synth_report.md`。严禁篡改或重新解读数据。
 
 包含内容：
 
-- **配置表（Configuration table）**：目标器件（target part）、时钟约束、综合模式、日期
-- **资源利用率表（Resource utilization table）**：LUT、FF、BRAM、DSP（已用 / 可用 / 占比 %）
+- **配置表（Configuration table）**：目标流程（FPGA / IC）、目标器件或工艺库（target part / library）、时钟约束、综合模式、日期
+- **资源利用率 / 面积表（Resource utilization / Area table）**：FPGA 分支列出 LUT、FF、BRAM、DSP（已用 / 可用 / 占比 %）；IC 分支列出组合逻辑面积、时序逻辑面积、总单元面积与单元数
 - **时序摘要表（Timing summary table）**：时钟周期、WNS、TNS、Fmax、PASS/FAIL 状态
 - **功耗估算表（Power estimate table）**：动态功耗（Dynamic）、静态功耗（Static）、总功耗（Total）
 - **综合警告（Synthesis warnings）**：列出值得关注的警告，或注明“无（None）”
-- 在本节底部附上说明：`Full synthesis artifacts: synth/<ip_name>/`
+- 在本节底部附上说明：`Full synthesis artifacts: synth/<ip_name>_top/`
 
 如果综合报告不存在，则彻底省略本节——不要保留占位符，也不要注明其缺失。
 

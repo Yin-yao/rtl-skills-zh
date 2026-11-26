@@ -45,11 +45,10 @@ effort: medium
 
 Step 1–3（初筛与静态追踪）**无需任何外部工具** —— 纯静态诊断是常见路径。**仅当进入 Step 4（动态探针）时**才需要仿真器：
 
-| 工具 | 用途 | 检查命令 |
-|------|------|----------|
-| xvlog | Verilog 编译 | `xvlog --version` |
-| xelab | 展开（Elaborator） | `xelab --version` |
-| xsim | 仿真器 | `xsim --version` |
+| 工具   | 用途                           | 检查命令     |
+|--------|--------------------------------|--------------|
+| vlogan | Synopsys VCS 编译              | `vlogan -ID` |
+| vcs    | Synopsys VCS 展开（elaborate） | `vcs -ID`    |
 
 若流程到达 Step 4 但上述任一工具不可用，切勿猜测结论：停止探测并将该问题归类为 `INCONCLUSIVE`（Step 5），同时记录哪一条探针能够解决该不确定性。
 
@@ -150,7 +149,7 @@ make tb_<name>
 
 在日志中定位最接近失败时刻的 `[PROBE]` 行并提取数值。
 
-如果展开阶段报“找不到层次化名称（hierarchical-name-not-found）”错误，说明所引用的信号网络已被优化掉或路径有误：请根据 RTL 例化链重新核对路径；若路径无误，则带调试保留选项重新展开（例如 `xelab -debug typical`）以保留该内部节点。
+如果展开或运行阶段报“找不到层次化名称（hierarchical-name-not-found / Cross-module reference resolution error）”错误，说明所引用的信号网络已被优化掉或路径有误：请根据 RTL 例化链重新核对路径；`library.mk` 默认已为 `vcs` 传入 `-debug_access+all`，若独立编译请确认已带 `-debug_access+all` 选项以保留内部节点访问权限。
 
 ### 4C — 移除探针
 

@@ -10,8 +10,6 @@ TB_FOLDER          ?= .
 SIM_FOLDER         ?= ./sim
 SCRIPT_FOLDER      ?= ./script
 
-VIVADO := vivado -mode batch -source
-
 ifdef MAKE_TERMOUT
 	ESC:=$(shell printf '\033')
 	GREEN:=$(ESC)[1;32m

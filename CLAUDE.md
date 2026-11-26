@@ -29,9 +29,9 @@
 │   └── <ip>/              // 由 vtestgen 搭建的 IP 级测试平台工程
 │       ├── Makefile       //   顶层调度器，自动发现 tb_*.sv
 │       ├── script/
-│       │   ├── library.mk //   各测试用例的 xvlog/xelab/xsim 构建规则
+│       │   ├── library.mk //   各测试用例的 Synopsys VCS 构建规则
 │       │   └── rtl.f      //   自动生成的 RTL 层级文件列表
-│       ├── clock.vh       //   参数化时钟 + 同步复位生成器
+│       ├── clock.vh       //   参数化时钟 + 异步复位同步释放生成器
 │       ├── dut.vh         //   寄存器映射、DUT 例化、CPU BFM 任务与序列
 │       ├── sti_<iface>.sv //   每个数据接口对应的 CPU 可控激励驱动器
 │       ├── sco_<iface>.sv //   每个流式输出对应的 CPU 可控记分板（可选）
@@ -44,10 +44,10 @@
 │       ├── debug_NNN_<tcname>.md   // 根因诊断（vdebug 生成）
 │       ├── run_summary.md          // 总体通过/失败统计
 │       └── debug_summary.md        // 跨问题的根因归类汇总
-├── synth/                 // 由 vsynth 生成的综合输出
+├── synth/                 // 由 vsynth 生成的综合输出（FPGA: Vivado / IC: Synopsys DC）
 │   └── <module>/
-│       ├── vsynth.tcl     // Vivado 综合脚本
-│       ├── utilization.rpt
+│       ├── vsynth.tcl     // Vivado 或 Synopsys DC 综合脚本
+│       ├── utilization.rpt / area.rpt
 │       ├── timing_summary.rpt
 │       ├── power.rpt
 │       └── synth_report.md
@@ -104,7 +104,7 @@ ip_req.md
 | `vfill`   | 根据已批准的设计方案实现 Verilog 代码，随后执行 Lint 检查与仿真 |
 | `vexplain`| 根据任意 RTL 模块的 Verilog 源码生成模块文档 |
 | `vdoc`    | 将所有子模块文档汇总为一份 IP 级完整文档 |
-| `vsynth`  | 使用 Vivado 综合单个模块或完整 IP；报告资源利用率、Fmax 与功耗 |
+| `vsynth`  | 支持 FPGA（Vivado）与 IC（Synopsys DC）综合单个模块或完整 IP；报告资源/面积、Fmax 与功耗 |
 | `vtestgen`| 生成全面的 IP 级自检测试用例，并输出 `tc_list.md` |
 | `vtestrun`| 运行 `tc_list.md` 中的所有测试用例；将逐项失败报告写入 `./issue/` |
 | `vdebug`  | 沿 RTL 层级追踪失败信号，分类定位根因并输出调试报告 |
@@ -128,7 +128,7 @@ ip_req.md
 - RTL 文件中的 `//@` 注释是供 `vfill` 使用的设计指导标记。在实现完成前不要删除它们。其语法和生命周期定义在 `.claude/skills/shared/CodingStyle.md` 中。
 - 编码风格规范定义在 `.claude/skills/shared/CodingStyle.md` 中。
 - 模块文档必须遵循 `.claude/skills/shared/ModuleDocContract.md`，确保无需阅读 RTL 代码即可使用文档。
-- 复位（Reset）：始终采用同步复位；默认低电平有效；需要可配置时使用 `RS_LV` 参数。
+- 复位（Reset）：采用**异步复位、同步释放**（低电平有效 `rst_n`）；每个时钟域须配备独立的复位同步器，多时钟域跨时钟传输遵循 `.claude/skills/shared/CodingStyle.md` §15。
 - `rtl/` 和 `lib/` 中的可综合代码必须兼容 Verilog-2005（IEEE 1364-2005）——禁止使用 SystemVerilog（IEEE 1800）语法结构。`tb/` 目录下的测试平台代码例外，可以使用 SystemVerilog（`.sv`）；详见 `.claude/skills/shared/CodingStyle.md`。
 - IP 级测试用例必须以判定标记 `[FINISH] PASS` / `[FINISH] FAIL` 结束；`vtestrun` 和测试平台 Makefile 仅根据该标记判定通过或失败。
-- 外部工具可用性：每个 skill 都在 Prerequisites 表中列出了所需工具。如果缺少必需工具（Verilator、`xvlog`/`xelab`/`xsim`、Vivado），请停止并报告缺失的工具——绝不伪造 Lint、仿真或综合结果。在 `vflow` 中，将受依赖的阶段标记为 `✗ BLOCKED (tool unavailable: <tool>)`，并继续扫描其他阶段。
+- 外部工具可用性：每个 skill 都在 Prerequisites 表中列出了所需工具。如果缺少必需工具（SpyGlass `sg_shell`、VCS `vlogan`/`vcs`、Vivado、`dc_shell`），请停止并报告缺失的工具——绝不伪造 Lint、仿真或综合结果。在 `vflow` 中，将受依赖的阶段标记为 `✗ BLOCKED (tool unavailable: <tool>)`，并继续扫描其他阶段。

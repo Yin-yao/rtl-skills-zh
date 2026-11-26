@@ -1,13 +1,13 @@
 //==============================================================================
-// sti_{{IFACE}}.sv : CPU-controllable stimulus driver for the {{IFACE}} interface
+// sti_{{IFACE}}.sv : APB3-controllable stimulus driver for the {{IFACE}} interface
 //
 // Architecture contract (every sti_*.sv must follow this):
-//   * It is a CPU-bus SLAVE. It self-decodes its own address slice in STI space
-//     (base passed via parameter STI_ADDR; each slave owns a 0x100-word window,
-//     so keep all register offsets below 'h100). The test script controls it with
+//   * It is an AMBA APB3 SLAVE. It self-decodes its own address slice in STI space
+//     (base passed via parameter STI_ADDR; each slave owns a 0x400-byte window,
+//     so keep all byte offsets below 'h400). The test script controls it with
 //     cpu_write only -- no direct poking from the testcase.
 //   * Config registers (write):  ENA (start/stop), RATE, MODE, SEED, CLR (arm).
-//   * Status  registers (read) :  CNT (beats emitted) via <name>_dout.
+//   * Status  registers (read) :  CNT (beats emitted) via <name>_prdata.
 //   * It produces the data-plane signals consumed by the DUT.
 //
 // Runtime sync with a mirroring sco_*: set the SAME MODE/SEED on both, pulse CLR
@@ -21,27 +21,27 @@
 // register): pseudo-random LFSR, byte-stream counter-up, or replay of a pattern
 // held in an external hex file. Add/replace modes for whatever traffic this
 // project needs (packet bursts, AXI, ...). Only the body
-// changes between projects; the CPU-slave wrapper stays identical.
+// changes between projects; the APB3-slave wrapper stays identical.
 //==============================================================================
 `timescale 1ns/1ps
 
 module sti_{{IFACE}} #(
-    parameter STI_ADDR      = 20'h8000,   // this driver's config base in STI space
+    parameter STI_ADDR      = 20'h8000,   // this driver's config base in STI space (0x400-byte window)
     parameter DATA_W        = {{DATA_W}},
     parameter PATTERN_FILE  = "",         // hex file for MODE_FILE replay ($readmemh)
-    parameter PATTERN_DEPTH = 256,        // entries in the replay memory
-    parameter RS_LV         = 1'b0        // reset active level; MUST match the DUT
+    parameter PATTERN_DEPTH = 256         // entries in the replay memory
 ) (
     input  wire                 clk,
     input  wire                 rst_n,
 
-    // cpu-bus slave (shared bus, broadcast from the bench)
-    input  wire                 cpu_cs,
-    input  wire                 cpu_we,
-    input  wire                 cpu_oe,
-    input  wire [19:0]          cpu_addr,
-    input  wire [31:0]          cpu_din,
-    output reg  [31:0]          cpu_dout,
+    // standard AMBA APB3 slave (shared bus, broadcast from the bench)
+    input  wire                 psel,
+    input  wire                 penable,
+    input  wire                 pwrite,
+    input  wire [19:0]          paddr,
+    input  wire [31:0]          pwdata,
+    output reg  [31:0]          prdata,
+    output wire                 pready,
 
     // data-plane source handshake to the DUT
     input  wire                 out_ready,    // tie to 1'b1 if the iface has no ready
@@ -49,13 +49,15 @@ module sti_{{IFACE}} #(
     output reg  [DATA_W-1:0]    out_data
 );
 
-    // ----- local config register addresses (offsets from STI_ADDR) -----------
-    localparam REG_ENA  = STI_ADDR + 0;   // [0] enable generation
-    localparam REG_RATE = STI_ADDR + 1;   // idle cycles between beats (0 = every cycle)
-    localparam REG_MODE = STI_ADDR + 2;   // pattern/mode select (MODE_*)
-    localparam REG_SEED = STI_ADDR + 3;   // prng seed
-    localparam REG_CNT  = STI_ADDR + 4;   // (ro) beats emitted so far
-    localparam REG_CLR  = STI_ADDR + 5;   // write 1 -> arm/reseed generator to start
+    assign pready = 1'b1;
+
+    // ----- local config register addresses (4-byte aligned offsets from STI_ADDR)
+    localparam REG_ENA  = STI_ADDR + 20'h00;   // [0] enable generation
+    localparam REG_RATE = STI_ADDR + 20'h04;   // idle cycles between beats (0 = every cycle)
+    localparam REG_MODE = STI_ADDR + 20'h08;   // pattern/mode select (MODE_*)
+    localparam REG_SEED = STI_ADDR + 20'h0C;   // prng seed
+    localparam REG_CNT  = STI_ADDR + 20'h10;   // (ro) beats emitted so far
+    localparam REG_CLR  = STI_ADDR + 20'h14;   // write 1 -> arm/reseed generator to start
 
     reg        ena;
     reg [31:0] rate;
@@ -63,32 +65,32 @@ module sti_{{IFACE}} #(
     reg [31:0] seed;
     reg [31:0] sent;                      // beats emitted (read-only status)
 
-    // ----- cpu-slave write decode --------------------------------------------
-    always @(posedge clk) begin
-        if (rst_n == RS_LV) begin
+    // ----- APB3-slave write decode -------------------------------------------
+    always @(posedge clk or negedge rst_n) begin
+        if (!rst_n) begin
             ena <= 1'b0; rate <= 32'd1; mode <= 32'd0; seed <= 32'd1;
-        end else if (cpu_cs && cpu_we) begin
-            case (cpu_addr)
-                REG_ENA : ena  <= cpu_din[0];
-                REG_RATE: rate <= cpu_din;
-                REG_MODE: mode <= cpu_din;
-                REG_SEED: seed <= cpu_din;
+        end else if (psel && penable && pwrite) begin
+            case (paddr)
+                REG_ENA : ena  <= pwdata[0];
+                REG_RATE: rate <= pwdata;
+                REG_MODE: mode <= pwdata;
+                REG_SEED: seed <= pwdata;
                 default : ;
             endcase
         end
     end
 
-    // ----- cpu-slave read decode ---------------------------------------------
+    // ----- APB3-slave read decode --------------------------------------------
     always @(*) begin
-        cpu_dout = 32'h0000_0000;
-        if (cpu_cs && cpu_oe) begin
-            case (cpu_addr)
-                REG_ENA : cpu_dout = {31'd0, ena};
-                REG_RATE: cpu_dout = rate;
-                REG_MODE: cpu_dout = mode;
-                REG_SEED: cpu_dout = seed;
-                REG_CNT : cpu_dout = sent;
-                default : cpu_dout = 32'h0000_0000;
+        prdata = 32'h0000_0000;
+        if (psel && !pwrite) begin
+            case (paddr)
+                REG_ENA : prdata = {31'd0, ena};
+                REG_RATE: prdata = rate;
+                REG_MODE: prdata = mode;
+                REG_SEED: prdata = seed;
+                REG_CNT : prdata = sent;
+                default : prdata = 32'h0000_0000;
             endcase
         end
     end
@@ -112,7 +114,7 @@ module sti_{{IFACE}} #(
     // arm/reseed: a single-cycle pulse that restarts the generator from SEED
     // (offset 0). Pulse it on BOTH this driver and the mirroring sco_* (write 1
     // to each CLR) to re-align them at run time without a full DUT reset.
-    wire clr = cpu_cs && cpu_we && (cpu_addr == REG_CLR) && cpu_din[0];
+    wire clr = psel && penable && pwrite && (paddr == REG_CLR) && pwdata[0];
 
     // file-replay memory: one DATA_W-wide hex entry per line of PATTERN_FILE
     reg [DATA_W-1:0] pat_mem [0:PATTERN_DEPTH-1];
@@ -129,8 +131,11 @@ module sti_{{IFACE}} #(
     reg [31:0] pat_idx;    // file-replay index
     integer    b;
 
-    always @(posedge clk) begin
-        if (rst_n == RS_LV || clr) begin
+    always @(posedge clk or negedge rst_n) begin
+        if (!rst_n) begin
+            thr <= 32'd0; lfsr <= 32'd1; bcnt <= 32'd0; pat_idx <= 32'd0;
+            sent <= 32'd0; out_valid <= 1'b0; out_data <= {DATA_W{1'b0}};
+        end else if (clr) begin
             // seed 0 would lock the LFSR at all-zeros; coerce to 1. The mirroring
             // sco_* applies the identical coercion, so the two stay aligned.
             thr <= 32'd0; lfsr <= (seed == 32'd0) ? 32'd1 : seed; bcnt <= 32'd0; pat_idx <= 32'd0;

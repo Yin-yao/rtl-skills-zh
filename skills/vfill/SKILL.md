@@ -18,12 +18,11 @@ allowed-tools: Read, Write, Bash, Grep
 
 ## 环境前提
 
-| 工具      | 用途                                | 检查命令              |
-|-----------|-------------------------------------|-----------------------|
-| Verilator | Verilog 静态代码检查（lint）        | `verilator --version` |
-| xvlog     | Xilinx Verilog 编译器 / lint        | `xvlog --version`     |
-| xelab     | Xilinx 细化/展平工具（elaborator）  | `xelab --version`     |
-| xsim      | Xilinx 仿真器                       | `xsim --version`      |
+| 工具     | 用途                                    | 检查命令            |
+|----------|-----------------------------------------|---------------------|
+| sg_shell | Synopsys SpyGlass RTL 静态检查（Lint）  | `sg_shell -version` |
+| vlogan   | Synopsys VCS Verilog / SV 编译器        | `vlogan -ID`        |
+| vcs      | Synopsys VCS 展开与仿真可执行文件生成   | `vcs -ID`           |
 
 在运行任何 lint 或仿真步骤之前，先使用上述检查命令确认所需工具已安装。如果缺少某个必需工具，**立即停止并报告哪个工具不可用——绝不可伪造 lint、仿真或细化（elaboration）结果。** 在缺少工具的情况下仍可完成 Verilog 代码填充（步骤 1），但除非步骤 2 和步骤 3 实际执行，否则绝不可报告其已通过。（在 `vflow` 调度下运行时，依赖该工具的阶段将呈现为 `✗ BLOCKED (tool unavailable: <tool>)`。）
 
@@ -56,44 +55,40 @@ allowed-tools: Read, Write, Bash, Grep
 完成 Verilog 代码编写后：
 
 1. 将设计更新与重要说明记录到设计方案的 `## Implementation Notes (vfill)` 章节中（由 `vdesign` 预置为空；若旧版设计方案缺少该章节则补加）。仅在该章节内写入，重跑时就地更新——`vdesign` 的重跑安全检查正是通过判断此章节是否有内容来识别已填充模块的。这些信息有助于理解模块的功能与行为，并可在调试阶段提供参考。
-2. **将模块文档校准至实际实现（as-built）。** `doc/<module>.md` 是由 `vdesign` 按*预期*值撰写的；若实际实现存在偏差——如实际延迟或流水线深度、复位值、协议细节、寄存器字段或访问类型——请将受影响的章节（`ModuleDocContract`，尤其是 Timing §6 与 Register Map §9）更新为**实际实现**的行为。模块文档存在的全部意义就是替代阅读 RTL；一旦实现发生偏移而文档仍停留在预期状态，就会悄无声息地破坏所有下游使用者（`vassert`、`vtestgen`、`vveri`、`vdoc`、`vpackage`）。若无偏差，则无需修改。
+2. **将模块文档校准至实际实现（as-built）。** `doc/<module>.md` 是由 `vdesign` 按*预期*值撰写的；若实际实现存在偏差——如实际延迟或流水线深度、复位值、协议细节、寄存器字段或访问类型——请将受影响的章节（`ModuleDocContract`，尤其是 Timing §6 与 Register Map §9）更新为**实际实现**的行为。模块文档存在的全部意义就是替代阅读 RTL；一旦实现发生偏移而文档仍停留在预期状态，就会悄无声息地破坏所有下游使用者（`vtestgen`、`vdoc`）。若无偏差，则无需修改。
 3. 将所有 `//@` 指导注释转换为普通的 `//` 注释。
 
 ## 步骤 2 — 代码静态检查与清理
 
-分两轮执行 lint 检查。两轮均须通过后方可进入仿真阶段。
+分两轮执行检查。两轮均须通过后方可进入仿真阶段。
 
-请在临时工作目录（例如 `./tb/<module_name>`，即步骤 3 仿真所使用的同一目录）下执行这些命令，以便 `xvlog`/`xelab` 将 `xsim.dir` 及日志文件输出到该目录，而不会污染代码仓库根目录。所有 RTL/库文件路径均相对于该工作目录指定。
+请在临时工作目录（例如 `./tb/<module_name>`，即步骤 3 仿真所使用的同一目录）下执行这些命令，以便 `sg_shell` / `vlogan` / `vcs` 将中间工程目录与日志文件输出到该目录，而不会污染代码仓库根目录。所有 RTL/库文件路径均相对于该工作目录指定。
 
-将每个工具的输出重定向至日志文件，并且**仅回读包含问题发现的行**，切勿读取完整日志——Verilator 使用 `%Error`/`%Warning` 作为告警前缀：
+将每个工具的输出重定向至日志文件，并且**仅回读包含问题发现的行**，切勿读取完整日志：
 
-```bash
-verilator … 2>&1 | tee lint.log    # 随后仅检查：grep -nE '%(Error|Warning)' lint.log
-```
+### 第一轮 — Synopsys SpyGlass
 
-### 第一轮 — Verilator
+按照 `.claude/skills/shared/HierarchyFilelist.md` 中的遍历流程构建 `<rtl_files>` 显式列表，在 `./tb/<module_name>` 下生成临时 `lint.tcl`（读入全部 RTL/库文件、设置顶层 `set_option top <top_module>`、运行 `current_goal lint/lint_rtl` 与 `run_goal`、导出 `write_report moresimple > spyglass_lint.rpt`；若项目存在 `.awl` waiver 文件则一并 `read_file -type awl`）：
 
 ```bash
-verilator --lint-only --top-module <top_module> -y <path_to_rtl_folder> -y <path_to_library_folder> -y <path_to_library_submodule_folder> <path_to_top_module_file>
+sg_shell -tcl lint.tcl 2>&1 | tee lint.log
+# 随后仅检查错误与告警：
+grep -nE '^Error' lint.log
+grep -nE 'Error|Warning' spyglass_lint.rpt
 ```
 
-其中：
-- `--top-module <top_module>` 指定顶层模块名
-- `-y <path_to_rtl_folder>` 指定项目 RTL 目录相对于工作目录的路径，例如 `-y ../../rtl`
-- `-y <path_to_library_folder>` 指定库根目录路径，例如 `-y ../../lib`
-- `-y <path_to_library_submodule_folder>` 指定库内某个子模块目录路径，例如 `-y ../../lib/module_1`
-- `<path_to_top_module_file>` 指定包含顶层模块的源文件路径，例如 `../../rtl/top_module.v`
+### 第二轮 — Synopsys VCS 编译与展开预检
 
-为每个必需的库子目录添加一个 `-y` 选项。`-y` 路径属于*搜索目录*：Verilator 会按模块名自动发现每个被例化的子模块，因此这一轮无需提供显式的逐文件列表——只需指向存放所需模块的各个目录即可。
-
-### 第二轮 — Xilinx xvlog + xelab
+以纯 Verilog-2005 模式执行编译与展开检查（其中 `<rtl_files>` 为按照 `.claude/skills/shared/HierarchyFilelist.md` 遍历构建的全部 Verilog 源文件显式列表，优先搜索 `./rtl/`，其次搜索 `./lib/`，去重并对缺失子模块报告硬错误）：
 
 ```bash
-xvlog -nolog <rtl_files>
-xelab -nolog --top <top_module>
+vlogan -full64 -kdb +v2k <rtl_files> 2>&1 | tee vcs_lint_compile.log
+vcs -full64 -kdb +lint=TFIPC-L -top <top_module> -o simv_lint 2>&1 | tee vcs_lint_elab.log
+# 随后仅检查错误与告警：
+grep -nE 'Error|Warning' vcs_lint_compile.log vcs_lint_elab.log
 ```
 
-其中 `<rtl_files>` 是设计所需的全部 Verilog 源文件的显式列表（与 Verilator 的 `-y` 搜索路径不同，`xvlog` 需要明确列出每个文件）。请按照 `.claude/skills/shared/HierarchyFilelist.md` 中的遍历流程构建该列表：从当前填充的模块出发递归查找，优先搜索 `./rtl/`，其次搜索 `./lib/`，对被多个父模块共享的文件进行去重，并将找不到源码的子模块视为**硬错误（hard error）**——明确报告缺失模块及其父模块，而不是悄然丢弃。同一份 `<rtl_files>` 列表也将用于仿真步骤（步骤 3）。对于单个小型模块，该遍历过程非常简短，因此无需生成持久化的 filelist 文件——该产物归属于 IP 级技能。
+对于单个小型模块，文件列表遍历非常简短，因此无需生成持久化的 filelist 文件——该产物归属于 IP 级技能。
 
 ### 步骤 2A — 解决 Lint 问题
 
@@ -103,23 +98,21 @@ xelab -nolog --top <top_module>
 
 1. 判断其成因：是 RTL 代码错误、缺失文件、缺失包含路径，还是有意为之的设计行为。
 2. 提出修复方案。
-3. 若用户选择忽略某条警告，必须使用 lint 豁免指令显式屏蔽。
+3. 若确认为有意为之的设计行为且经批准豁免，必须写入 SpyGlass `.awl` waiver 文件中显式屏蔽并注明理由。
 4. 仅在修复不与已批准设计冲突的前提下应用修改。
 
-对于 Verilator，使用如下格式屏蔽特定警告：
+SpyGlass waiver 示例：
 
-```verilog
-/* verilator lint_off <WARNING_CODE> */
-    a <= b;     // 引发警告的代码行
-/* verilator lint_on <WARNING_CODE> */
+```tcl
+waive -rule <RULE_ID> -file "<rel_path_to_v_file>" -comment "<豁免原因>"
 ```
 
-应用所有拟定的修复后，重新运行未通过的那一轮 lint 并重新 grep 其日志——切勿在每次迭代时重复打印整份日志。
+应用所有拟定的修复后，重新运行未通过的那一轮检查并重新 grep 其日志——切勿在每次迭代时重复打印整份日志。
 
 循环执行上述流程，直至满足以下条件：
 
-- 两个工具均无残留的 lint 错误
-- 若仍有残留警告，均已给出明确理由，且在不改变预期设计的前提下无法安全消除
+- 两个工具均无残留的错误
+- 若仍有残留警告，均已在 `.awl` 中显式豁免并给出明确理由，且在不改变预期设计的前提下无法安全消除
 
 严禁悄无声息地忽略任何警告。
 
@@ -133,13 +126,13 @@ xelab -nolog --top <top_module>
 - 将实际输出与期望值比对，出现不匹配时使用 `$error` 报错
 - 结束时必须精确打印唯一一个判定标记（见 CodingStyle §19）：当所有场景全部通过时打印 `[FINISH] PASS`，任意场景出现不匹配时打印 `[FINISH] FAIL`——随后调用 `$finish`。这是唯一的机器可读结果；诊断上下文信息应打印在 `[ERROR] time= ...` 行中，不要混入判定行。
 
-在 `./tb/<module_name>` 目录内使用 xsim 运行仿真。所有路径必须相对于该目录——RTL 目录使用 `../../rtl`，库目录使用 `../../lib`。
+在 `./tb/<module_name>` 目录内使用 Synopsys VCS 运行仿真（RTL 与 TB 分开调用 `vlogan` 编译以严格维持语言隔离）。所有路径必须相对于该目录——RTL 目录使用 `../../rtl`，库目录使用 `../../lib`。
 
 ```bash
-xvlog -nolog <rtl_files>
-xvlog -nolog -sv <testbench_file>
-xelab -nolog --top <testbench_module> --snapshot sim_snap --timescale 1ns/1ps --override_timeunit --override_timeprecision
-xsim sim_snap --runall --nolog | tee sim.log
+vlogan -full64 -kdb +v2k <rtl_files>
+vlogan -full64 -kdb -sverilog <testbench_file>
+vcs -full64 -kdb -debug_access+all -timescale=1ns/1ps <testbench_module> -o simv
+./simv | tee sim.log
 ```
 
 测试平台可能会打印大量 `$display` 日志行，但真正重要的是结果：仅回读 `grep -nE '\[ERROR\]|\[FINISH\]' sim.log`，不要读取完整日志。这正是 `[FINISH]`/`[ERROR]` 约定的意义所在。修复后重跑时，同样只重新 grep——不要整份重新读入日志。
@@ -162,7 +155,7 @@ xsim sim_snap --runall --nolog | tee sim.log
 
 - [ ] `rtl/<module>.v` 中已无任何残留的 `//@` 标记（哪怕遗漏一条也会导致 `vflow` 一直停留在 IN PROGRESS 状态——见 CodingStyle §18）。
 - [ ] 仅使用 Verilog-2005，且首尾带有 `` `default_nettype none `` / `` wire `` 成对保护（§0、§14）。
-- [ ] 两轮 lint 均干净通过；所有保留警告均有成对的精准局部豁免（waiver）。
+- [ ] SpyGlass 与 VCS 两轮检查均干净通过；所有保留警告均有 `.awl` waiver 记录及明确理由。
 - [ ] 功能仿真通过全部场景；`./tb/<module_name>/run.sh` 可完整复现仿真运行。
 - [ ] 设计方案中的实现笔记已更新且仅此一份（无重复追加——参见“重跑安全性”）。
 - [ ] `doc/<module>.md` 与**实际实现（as-built）**行为完全一致——包括延迟、复位值、寄存器映射表——凡实现偏离原方案之处均已同步更新。

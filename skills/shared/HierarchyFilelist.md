@@ -32,7 +32,7 @@ grep -oE '^[[:space:]]*[A-Za-z_][A-Za-z0-9_]*[[:space:]]+(#|[A-Za-z_])' rtl/foo_
 
 | Skill     | 消费方                      | 路径形式                  | 示例                          |
 |-----------|-------------------------------|----------------------------|----------------------------------|
-| vsynth    | 在 `synth/<module>/` 下执行的 `vsynth.tcl` 中的 `read_verilog` | 字面 `../../` 前缀 | `../../rtl/foo_top.v`            |
+| vsynth    | 在 `synth/<module>/` 下执行的 `vsynth.tcl` 中的 `read_verilog` / `analyze` | 字面 `../../` 前缀 | `../../rtl/foo_top.v`            |
 | vtestgen  | 被测试平台 Makefile 通过 `include` 引入的 `script/rtl.f` make 片段 | `$(RTL_FOLDER)` / `$(LIB_FOLDER)` | `RTL_FILES += $(RTL_FOLDER)/foo_top.v` |
 
-写出持久化文件列表（例如定义 `RTL_FILES` 的 make 片段 `tb/<ip>/script/rtl.f`）时，无需按依赖顺序排列——`xvlog` 和 `read_verilog` 均不依赖文件顺序——但为了便于阅读，请将顶层模块放在第一位。
+写出持久化文件列表（例如定义 `RTL_FILES` 的 make 片段 `tb/<ip>/script/rtl.f`）时，无需按依赖顺序排列——`vlogan`、`read_verilog` 和 `analyze` 均不依赖文件顺序——但为了便于阅读，请将顶层模块放在第一位。

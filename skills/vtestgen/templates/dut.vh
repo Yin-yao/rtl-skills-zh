@@ -1,45 +1,54 @@
 //==============================================================================
 // dut.vh : the reusable bench core for {{MODULE}}
-//   - register-map localparams (CPU address constants)
+//   - register-map localparams (standard APB3 byte-addressed constants)
 //   - declarations for every DUT port
 //   - the DUT instantiation
-//   - instantiation of every sti_*.sv stimulus driver, wired to the SAME cpu bus
-//   - a cpu-bus read mux across DUT + stimulus slaves
+//   - instantiation of every sti_*.sv stimulus driver, wired to the SAME bus
+//   - a bus read/ready mux across DUT + stimulus/scoreboard slaves
 //   - the cpu_write / cpu_read / cpu_read_check bus-functional tasks
 //
-// A testcase declares the DUT parameters (ID_BIT, DATA_W, RS_LV, ...) and the
-// cpu access latencies (CPU_WR_LAT, CPU_RD_LAT) before `include "dut.vh", then
-// drives EVERYTHING through cpu_write/cpu_read_check.
+// Default control bus: AMBA APB3 (psel/penable/pwrite/paddr/pwdata/prdata/pready).
+// If the user selects AXI4-Lite / Wishbone / AHB-Lite in Step A1, replace the
+// bus signals, slave hooks, and BFM tasks below with that standard protocol.
+//
+// A testcase declares the DUT parameters (ID_BIT, DATA_W, ...) before
+// `include "dut.vh", then drives EVERYTHING through cpu_write/cpu_read_check.
 //==============================================================================
 
     //=========================================================================
-    // register map  (CPU address constants)
-    //   low space  : DUT registers  (MUST be < STI_BASE -- the read mux below
+    // register map  (byte-addressed constants, 4-byte aligned)
+    //   low space  : DUT registers  (MUST be < STI_BASE -- the mux below
     //                routes everything >= STI_BASE to the sti/sco slaves)
     //   mid space  : stimulus (sti_*) control registers, base STI_BASE
     //   high space : scoreboard (sco_*) status registers, base SCO_BASE
-    //   each sti_*/sco_* slave owns a 0x100-word window (base + i*0x100), big
-    //   enough for any width-dependent payload (NW = DATA_W/32) up to 256 words.
+    //   each sti_*/sco_* slave owns a 0x400-byte window (256 x 32-bit words,
+    //   base + i*0x400), big enough for any width-dependent payload (NW words).
     //=========================================================================
-    localparam STI_BASE         = 20'h8000;   // stimulus base (slave i at +i*'h100)
-    localparam SCO_BASE         = 20'hC000;   // scoreboard base (slave i at +i*'h100)
+    localparam STI_BASE         = 20'h8000;   // stimulus base (slave i at +i*'h400)
+    localparam SCO_BASE         = 20'hC000;   // scoreboard base (slave i at +i*'h400)
 {{REGISTER_MAP}}
-    localparam ADDR_NULL        = 20'hFFFFF;
+    localparam ADDR_NULL        = 20'hFFFFC;
 
     //=========================================================================
-    // cpu bus  (single control plane for the whole bench)
+    // standard APB3 control bus  (single control plane for the whole bench)
     //=========================================================================
-    reg                         cpu_cs;
-    reg                         cpu_we;
-    reg                         cpu_oe;
-    reg  [19:0]                 cpu_addr;
-    reg  [31:0]                 cpu_din;
-    wire [31:0]                 cpu_dout;       // muxed read data (DUT | sti | sco)
+    reg                         psel;
+    reg                         penable;
+    reg                         pwrite;
+    reg  [19:0]                 paddr;
+    reg  [31:0]                 pwdata;
+    wire [31:0]                 prdata;         // muxed read data (DUT | sti | sco)
+    wire                        pready;
+
+    wire                        psel_dut = psel && (paddr < STI_BASE);
+    wire                        psel_sti = psel && (paddr >= STI_BASE) && (paddr < SCO_BASE);
+    wire                        psel_sco = psel && (paddr >= SCO_BASE);
 
     //=========================================================================
     // DUT port signals
     //   inputs driven by the bench are reg, outputs from the DUT are wire.
     //   data-plane inputs are wires driven by the sti_*.sv modules.
+    //   tie dut_pready = 1'b1 if the DUT APB interface has no pready port.
     //=========================================================================
 {{DUT_SIGNALS}}
 
@@ -53,52 +62,54 @@
     );
 
     //=========================================================================
-    // stimulus drivers (sti_*.sv) - each is a CPU-bus slave in STI space.
+    // stimulus drivers (sti_*.sv) - each is an APB3 slave in STI space.
     //   The test script configures/starts them with cpu_write only.
-    //   Each exposes <name>_dout; OR/mux them into cpu_dout below.
+    //   Each exposes <name>_prdata; OR/mux them into prdata below.
     //=========================================================================
 {{STI_INSTANCES}}
 
     //=========================================================================
-    // scoreboards (sco_*.sv) - each is a CPU-bus slave in SCO space.
+    // scoreboards (sco_*.sv) - each is an APB3 slave in SCO space.
     //   Each taps a DUT data-plane output, checks it continuously, and exposes
-    //   a mismatch counter + first-mismatch info as CPU-readable status regs.
-    //   Each exposes <name>_dout; OR/mux them into cpu_dout below.
+    //   a mismatch counter + first-mismatch info as APB-readable status regs.
+    //   Each exposes <name>_prdata; OR/mux them into prdata below.
     //   Omit this section (and SCO_BASE) for IPs with no checkable stream output.
     //=========================================================================
 {{SCO_INSTANCES}}
 
-    // read-data mux: DUT below STI_BASE; sti + sco slaves above (each drives 0
-    // unless addressed, so OR-combining their douts is safe). When a group is
-    // empty, the generator substitutes 32'h0 for its OR term.
-    assign cpu_dout = (cpu_addr >= STI_BASE) ? ({{STI_DOUT_OR}} | {{SCO_DOUT_OR}})
-                                             : dut_cpu_dout;
+    // read-data & ready mux: DUT below STI_BASE; sti + sco slaves above (each
+    // slave drives 0 unless addressed, so OR-combining their prdata is safe).
+    // When a group is empty, substitute 32'h0 for its OR term.
+    assign prdata = psel_dut ? dut_prdata : ({{STI_PRDATA_OR}} | {{SCO_PRDATA_OR}});
+    assign pready = psel_dut ? dut_pready : 1'b1;
 
     //=========================================================================
-    // bus-functional tasks  (timed against the cpu clock domain)
-    //   Access length is parameterized: CPU_WR_LAT / CPU_RD_LAT cpu clocks
-    //   (declared by the parent testcase, default 1). Set them higher for a
-    //   slave whose read/write takes more than one cycle. For a slave with a
-    //   variable-latency ready/ack handshake, poll that signal instead of using
-    //   a fixed latency.
+    // APB3 bus-functional tasks  (timed against the {{CPU_CLK}} clock domain)
     //=========================================================================
     task cpu_write;
         input   [19:0]  addr;
         input   [31:0]  data;
     begin
+        // Setup phase
         @(posedge {{CPU_CLK}});
         #(0.1);
-        cpu_addr = addr;
-        cpu_din  = data;
-        cpu_cs   = 1'b1;
-        cpu_we   = 1'b1;
-        cpu_oe   = 1'b0;
-        #(CPU_WR_LAT * T_{{CPU_CLK_UPPER}});   // hold the access CPU_WR_LAT cycles
-        cpu_we   = 1'b0;
-        cpu_cs   = 1'b0;
-        #(T_{{CPU_CLK_UPPER}});
+        paddr   = addr;
+        pwdata  = data;
+        psel    = 1'b1;
+        penable = 1'b0;
+        pwrite  = 1'b1;
+        // Access phase
+        @(posedge {{CPU_CLK}});
+        #(0.1);
+        penable = 1'b1;
+        @(posedge {{CPU_CLK}});
+        while (!pready) @(posedge {{CPU_CLK}});
+        #(0.1);
+        psel    = 1'b0;
+        penable = 1'b0;
+        pwrite  = 1'b0;
         `ifdef LOG_CPU_ACCESS
-        $display("[INFO] time= %0t, CPU Write 0x%5x = 0x%8x", $time, addr, data);
+        $display("[INFO] time= %0t, APB Write 0x%5x = 0x%8x", $time, addr, data);
         `endif
     end
     endtask
@@ -107,19 +118,25 @@
         input   [19:0]  addr;
         output  [31:0]  data;
     begin
+        // Setup phase
         @(posedge {{CPU_CLK}});
         #(0.1);
-        cpu_addr = addr;
-        cpu_cs   = 1'b1;
-        cpu_we   = 1'b0;
-        cpu_oe   = 1'b1;
-        #(CPU_RD_LAT * T_{{CPU_CLK_UPPER}});   // wait CPU_RD_LAT cycles for read data
-        data     = cpu_dout;
-        cpu_oe   = 1'b0;
-        cpu_cs   = 1'b0;
-        #(T_{{CPU_CLK_UPPER}});
+        paddr   = addr;
+        psel    = 1'b1;
+        penable = 1'b0;
+        pwrite  = 1'b0;
+        // Access phase
+        @(posedge {{CPU_CLK}});
+        #(0.1);
+        penable = 1'b1;
+        @(posedge {{CPU_CLK}});
+        while (!pready) @(posedge {{CPU_CLK}});
+        data    = prdata;
+        #(0.1);
+        psel    = 1'b0;
+        penable = 1'b0;
         `ifdef LOG_CPU_ACCESS
-        $display("[INFO] time= %0t, CPU Read 0x%5x = 0x%8x", $time, addr, data);
+        $display("[INFO] time= %0t, APB Read 0x%5x = 0x%8x", $time, addr, data);
         `endif
     end
     endtask
@@ -128,47 +145,55 @@
     task cpu_read_check;
         input   [19:0]  addr;
         input   [31:0]  data;
+        reg     [31:0]  rdata;
     begin
+        // Setup phase
         @(posedge {{CPU_CLK}});
         #(0.1);
-        cpu_addr = addr;
-        cpu_cs   = 1'b1;
-        cpu_we   = 1'b0;
-        cpu_oe   = 1'b1;
-        #(CPU_RD_LAT * T_{{CPU_CLK_UPPER}});   // wait CPU_RD_LAT cycles for read data
-        if (cpu_dout !== data) begin           // sample while oe still asserted
-            $display("[ERROR] time= %0t, CPU Read 0x%5x = 0x%8x, MISMATCH, expected 0x%8x",
-                     $time, addr, cpu_dout, data);
+        paddr   = addr;
+        psel    = 1'b1;
+        penable = 1'b0;
+        pwrite  = 1'b0;
+        // Access phase
+        @(posedge {{CPU_CLK}});
+        #(0.1);
+        penable = 1'b1;
+        @(posedge {{CPU_CLK}});
+        while (!pready) @(posedge {{CPU_CLK}});
+        rdata   = prdata;
+        if (rdata !== data) begin
+            $display("[ERROR] time= %0t, APB Read 0x%5x = 0x%8x, MISMATCH, expected 0x%8x",
+                     $time, addr, rdata, data);
             $display("[FINISH] FAIL");
             $finish;
         end
         `ifdef LOG_CPU_ACCESS
         else
-            $display("[INFO] time= %0t, CPU ReadChk 0x%5x = 0x%8x OK", $time, addr, cpu_dout);
+            $display("[INFO] time= %0t, APB ReadChk 0x%5x = 0x%8x OK", $time, addr, rdata);
         `endif
-        cpu_oe   = 1'b0;
-        cpu_cs   = 1'b0;
-        #(T_{{CPU_CLK_UPPER}});
+        #(0.1);
+        psel    = 1'b0;
+        penable = 1'b0;
     end
     endtask
 
     //=========================================================================
     // reusable sequences  (built on the BFM tasks; shared by every testcase)
-    //   Put any multi-step CPU sequence more than one testcase repeats here, so
+    //   Put any multi-step bus sequence more than one testcase repeats here, so
     //   tb_*.sv stays pure intent (cfg_run, sti_load, ...).
     //
     //   Below is the stream arm-and-sync handshake that aligns an sti_* driver
     //   with its mirroring sco_* at run time. UNCOMMENT and keep it if this bench
     //   has a driver+scoreboard pair; drop the sco half (and check_stream) if the
-    //   IP has no scoreboard. The offsets match sti_template.sv / sco_template.sv.
+    //   IP has no scoreboard. The byte offsets match sti_template.sv / sco_template.sv.
     //=========================================================================
-    // sti_* register offsets             // sco_* register offsets
-    // localparam STI_OFF_ENA  = 0;       localparam SCO_OFF_ENA  = 0;
-    // localparam STI_OFF_RATE = 1;       localparam SCO_OFF_MODE = 1;
-    // localparam STI_OFF_MODE = 2;       localparam SCO_OFF_CLR  = 2;
-    // localparam STI_OFF_SEED = 3;       localparam SCO_OFF_SEED = 3;
-    // localparam STI_OFF_CNT  = 4;       localparam SCO_OFF_ERR  = 4;
-    // localparam STI_OFF_CLR  = 5;       localparam SCO_OFF_CHK  = 5;
+    // sti_* byte offsets                 // sco_* byte offsets
+    // localparam STI_OFF_ENA  = 20'h00;  localparam SCO_OFF_ENA  = 20'h00;
+    // localparam STI_OFF_RATE = 20'h04;  localparam SCO_OFF_MODE = 20'h04;
+    // localparam STI_OFF_MODE = 20'h08;  localparam SCO_OFF_CLR  = 20'h08;
+    // localparam STI_OFF_SEED = 20'h0C;  localparam SCO_OFF_SEED = 20'h0C;
+    // localparam STI_OFF_CNT  = 20'h10;  localparam SCO_OFF_ERR  = 20'h10;
+    // localparam STI_OFF_CLR  = 20'h14;  localparam SCO_OFF_CHK  = 20'h14;
     //
     // arm_stream: put a driver+scoreboard pair on the same MODE/SEED and start
     // them from the head of the sequence. The sco is enabled BEFORE the driver so

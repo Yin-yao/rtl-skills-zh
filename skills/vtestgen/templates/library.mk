@@ -13,8 +13,6 @@ TB_FOLDER          ?= $(ROOT_DIR)
 SIM_FOLDER         ?= $(ROOT_DIR)/sim
 SCRIPT_FOLDER      ?= $(ROOT_DIR)/script
 
-VIVADO := vivado -mode batch -source
-
 ifdef MAKE_TERMOUT
 	ESC:=$(shell printf '\033')
 	GREEN:=$(ESC)[1;32m
@@ -51,23 +49,21 @@ STI_FILES           += $(wildcard $(TB_FOLDER)/sco_*.sv)
 # $(RTL_FOLDER)/$(LIB_FOLDER), so it is independent of this recipe's depth)
 include $(SCRIPT_FOLDER)/rtl.f
 
-.PHONY: all xilinx
+.PHONY: all vcs
 
-all: xilinx
+all: vcs
 
-XILINX_DEPS += $(TB_DEPENDENCIES)
-XILINX_DEPS += $(STI_FILES)
-XILINX_DEPS += $(RTL_FILES)
+VCS_DEPS += $(TB_DEPENDENCIES)
+VCS_DEPS += $(STI_FILES)
+VCS_DEPS += $(RTL_FILES)
 
 # compile RTL (.v) as Verilog-2005 and the bench (.sv: sti/sco + testcase) as
-# SystemVerilog in separate xvlog passes, rather than relying on extension
-# auto-detect for one mixed call. This keeps the RTL/TB language split explicit
-# (CodingStyle §0) and matches vfill's two-step compile. The two passes are
-# grouped with { } so the run macro's redirection captures both into compile.log.
-xilinx: $(XILINX_DEPS)
-	$(call run, compile, { xvlog --incr --relax $(RTL_FILES) && xvlog --incr --relax -sv -i $(TB_FOLDER) $(STI_FILES) $(TB_FOLDER)/$(TESTCASE).sv ; })
-	$(call run, elaborate, xelab --incr --debug typical --relax --mt 8 -L xil_defaultlib -L uvm -L unisims_ver -L unimacro_ver -L secureip --snapshot $(TESTCASE) work.$(TESTCASE))
-	$(call run, simulate, timeout $(TIMEOUT) xsim $(TESTCASE) -runall -onfinish quit)
+# SystemVerilog in separate vlogan passes to keep the RTL/TB language split
+# explicit (CodingStyle §0), then elaborate with vcs and run ./simv.
+vcs: $(VCS_DEPS)
+	$(call run, compile, { vlogan -full64 -kdb +v2k $(RTL_FILES) && vlogan -full64 -kdb -sverilog +incdir+$(TB_FOLDER) $(STI_FILES) $(TB_FOLDER)/$(TESTCASE).sv ; })
+	$(call run, elaborate, vcs -full64 -kdb -debug_access+all -timescale=1ns/1ps $(TESTCASE) -o simv)
+	$(call run, simulate, timeout $(TIMEOUT) ./simv)
 	@result=$$(grep -m1 FINISH simulate.log | awk '{print $$2}') ;\
 	if [ "$$result" = PASS ]; then \
 		echo "$(TESTCASE) ........ $(GREEN)PASS$(NC)" ;\

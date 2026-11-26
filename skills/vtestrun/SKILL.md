@@ -20,12 +20,11 @@ model: sonnet
 
 ## 前置条件
 
-| 工具  | 用途             | 检查命令          |
-|-------|------------------|-------------------|
-| xvlog | 编译 / 静态检查  | `xvlog --version` |
-| xelab | 展开（elaborate）| `xelab --version` |
-| xsim  | 仿真             | `xsim --version`  |
-| make  | 构建编排         | `make --version`  |
+| 工具   | 用途                           | 检查命令         |
+|--------|--------------------------------|------------------|
+| vlogan | Synopsys VCS 编译 / 静态检查   | `vlogan -ID`     |
+| vcs    | Synopsys VCS 展开（elaborate） | `vcs -ID`        |
+| make   | 构建编排                       | `make --version` |
 
 ## Step 1 - 读取测试用例清单
 
@@ -63,7 +62,7 @@ fi
 判定**仅依据** `simulate.log` 中的 `[FINISH]` 判定标记（参见 `.claude/skills/shared/CodingStyle.md`）。不要根据日志中是否出现 `[ERROR]` 文本做判定——`[ERROR]` 行仅用于收集进问题报告，不作为通过/失败的判定依据。
 
 满足以下任一条件即判定为 **FAIL**：
-- `compile.log`（xvlog）或 `elaborate.log`（xelab）报告错误，或构建步骤失败
+- `compile.log`（vlogan）或 `elaborate.log`（vcs）报告错误，或构建步骤失败
 - `simulate.log` 包含 `[FINISH] FAIL`
 - `simulate.log` 完全不含 `[FINISH]` 行（仿真崩溃，或因超时被终止）
 
@@ -80,7 +79,7 @@ fi
 原样摘录 `simulate.log` 中的第一条 `[ERROR]` 行（最具诊断价值的信息）。如果没有 `[ERROR]` 行——例如超时或崩溃——则使用 `[FINISH] FAIL` 行；若是构建失败，则使用 `compile.log`/`elaborate.log` 中的第一条错误行。仅限一行。
 
 **章节：Simulation Log（仿真日志）**
-使用围栏代码块，按出现顺序收录 `simulate.log` 中最多前 10 条 `[ERROR]` 行以及 `[FINISH] FAIL` 行。若是构建失败，则改为收录 `compile.log`/`elaborate.log` 中的 xvlog/xelab 错误行，并将仿真部分留空。若测试用例超时，则收录终止前 `simulate.log` 的最后 10 行。
+使用围栏代码块，按出现顺序收录 `simulate.log` 中最多前 10 条 `[ERROR]` 行以及 `[FINISH] FAIL` 行。若是构建失败，则改为收录 `compile.log`/`elaborate.log` 中的 vlogan/vcs 错误行，并将仿真部分留空。若测试用例超时，则收录终止前 `simulate.log` 的最后 10 行。
 
 **章节：Reproduction（复现步骤）**
 使用 bash 围栏代码块：
@@ -96,8 +95,8 @@ make tb_<module>
 
 Simulation Log 章节规则：
 - 最多收录前 10 条由 `cpu_read_check` 或显式检查输出的 `[ERROR]` 行。
-- 不要包含 `[INFO]` 行或 Vivado 工具横幅信息。
-- 对于构建失败，收录完整的 xvlog/xelab 错误输出。
+- 不要包含 `[INFO]` 行或 VCS 工具横幅信息。
+- 对于构建失败，收录完整的 vlogan/vcs 错误输出。
 
 ## Step 5 - 撰写运行汇总
 
