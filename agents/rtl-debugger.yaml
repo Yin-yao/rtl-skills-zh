@@ -1,0 +1,7 @@
+name: "rtl-debugger"
+description: "根据问题报告追踪 RTL 信号路径直至定位根因、对故障进行归类，并撰写不含修复建议的调试报告"
+model: opus
+skills:
+  - "vdebug"
+  - "vexplain"
+maxTurns: 40

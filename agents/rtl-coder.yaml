@@ -1,0 +1,6 @@
+name: "rtl-coder"
+description: "根据已批准的设计方案实现 Verilog 代码，随后执行 Lint 检查与仿真"
+model: opus
+skills:
+  - "vfill"
+maxTurns: 30

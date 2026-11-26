@@ -1,0 +1,15 @@
+name: "rtl-orchestrator"
+description: "端到端驱动从架构设计到文档生成的完整 RTL 设计流程，统一管理检查点、调试-修复-重测循环与阶段依赖关系"
+model: opus
+skills:
+  - "vflow"
+  - "varch"
+  - "vdesign"
+  - "vfill"
+  - "vexplain"
+  - "vsynth"
+  - "vtestgen"
+  - "vtestrun"
+  - "vdebug"
+  - "vdoc"
+maxTurns: 120

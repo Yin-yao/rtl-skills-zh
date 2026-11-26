@@ -1,0 +1,7 @@
+name: "rtl-tester"
+description: "生成带自检机制的 IP 级测试用例，运行全部测试，并将失败用例输出为问题报告文件"
+model: opus
+skills:
+  - "vtestgen"
+  - "vtestrun"
+maxTurns: 90

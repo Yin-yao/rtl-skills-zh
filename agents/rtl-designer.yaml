@@ -1,0 +1,6 @@
+name: "rtl-designer"
+description: "根据需求文件生成设计方案、模块文档与 RTL 代码骨架"
+model: opus
+skills:
+  - "vdesign"
+maxTurns: 20

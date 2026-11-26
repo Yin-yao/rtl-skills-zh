@@ -1,0 +1,6 @@
+name: "rtl-synthesizer"
+description: "使用 Vivado 对单个 Verilog 模块或完整 IP 进行综合，并输出资源利用率、Fmax 与功耗报告"
+model: sonnet
+skills:
+  - "vsynth"
+maxTurns: 25

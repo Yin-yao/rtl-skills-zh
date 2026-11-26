@@ -1,0 +1,7 @@
+name: "rtl-architect"
+description: "将 IP 需求拆分为子模块，并生成可直接供 vdesign 使用的各子模块需求文件"
+model: opus
+skills:
+  - "vexplain"
+  - "varch"
+maxTurns: 20

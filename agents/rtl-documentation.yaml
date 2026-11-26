@@ -1,0 +1,7 @@
+name: "rtl-documentation"
+description: "将所有子模块文档汇总整合为一份完整的 IP 级综合文档"
+model: opus
+skills:
+  - "vexplain"
+  - "vdoc"
+maxTurns: 20
